@@ -56,8 +56,8 @@ if [ "${DRY_RUN}" = "1" ]; then
 fi
 
 # Read the just-updated version back from bump-targets.yaml.
-TARGETS_FILE=".tooling/bump-targets.yaml"
-[ -f "${TARGETS_FILE}" ] || TARGETS_FILE="_core/.tooling/bump-targets.yaml"
+TARGETS_FILE=".tooling/repo/bump-targets.yaml"
+[ -f "${TARGETS_FILE}" ] || TARGETS_FILE="_core/.tooling/repo/bump-targets.yaml"
 NEW_VERSION="$(sed -nE 's/^current_version:[[:space:]]*"([^"]+)".*/\1/p' "${TARGETS_FILE}" | head -1)"
 
 if [ -z "${NEW_VERSION}" ]; then

@@ -10,7 +10,7 @@
 # Usage:
 #   task init:github             # auto-detect owner/repo from git remote
 #   task init:github OWNER=Synforger REPO=my-new-repo
-#   bash scripts/post-init-github-settings.sh Synforger my-new-repo
+#   bash .tooling/github/post-init-github-settings.sh Synforger my-new-repo
 #
 # Requirements:
 #   - gh CLI installed + authenticated as a user with admin rights on the repo
@@ -42,7 +42,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # Resolve OWNER + REPO from args, env, or `git remote get-url origin`.
 OWNER="${1:-${OWNER:-}}"
@@ -106,10 +106,11 @@ echo "    delete_branch_on_merge=true, squash+rebase only, auto-merge off"
 
 echo
 echo "=== 4. Branch protection (main) ==="
-if [ -x "${REPO_ROOT}/scripts/setup-branch-protection.sh" ]; then
-    bash "${REPO_ROOT}/scripts/setup-branch-protection.sh" "${FULL}"
+if [ -x "${SCRIPT_DIR}/setup-branch-protection.sh" ]; then
+    # the script reads the repository from these two variables (it takes no argument)
+    GITHUB_OWNER="${OWNER}" GITHUB_REPO="${REPO}" bash "${SCRIPT_DIR}/setup-branch-protection.sh"
 else
-    echo "    warning: scripts/setup-branch-protection.sh not found / not executable; skipped"
+    echo "    warning: setup-branch-protection.sh not found / not executable; skipped"
 fi
 
 echo

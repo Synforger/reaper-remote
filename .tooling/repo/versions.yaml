@@ -20,8 +20,8 @@
 # and `task lint:versions` will start enforcing it automatically.
 #
 # Bump targets (= files release-cut.sh rewrites when bumping the project
-# version) live in `_core/.tooling/bump-targets.yaml` (added in PR 5),
-# kept separate so this file stays "what versions does the host need".
+# version) live in `bump-targets.yaml` next to this file, kept separate so
+# this file stays "what versions does the host need".
 # =============================================================================
 
 bash:   ">=5.0"      # host

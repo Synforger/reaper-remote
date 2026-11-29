@@ -12,7 +12,12 @@
 #   - gitleaks            full-history secret scan (= deeper than the pre-commit
 #                         `gitleaks protect --staged` mode)
 #   - pip-audit           python: PyPI advisory db check
-#   - npm audit           node: npm advisory db check (production deps)
+#   - pnpm / npm audit    node: advisory db check
+#
+# The lock files at the root and in frontend/ choose the tool: `uv.lock` runs
+# pip-audit inside uv's environment, `pnpm-lock.yaml` runs `pnpm audit`.
+# Without them, pip-audit reads the active environment and `npm audit` checks
+# the production deps.
 #
 # Usage:
 #   task audit
@@ -77,38 +82,71 @@ else
     skip_section "gitleaks" "not installed (brew install gitleaks | apt install gitleaks)"
 fi
 
-# ---- pip-audit (python) ----------------------------------------------------
-
 # NOTE: every language probe below looks ONLY at the post-init layout
 # (= project root or its known sub-dirs like frontend/).
 
-if [ -f "pyproject.toml" ]; then
-    if check_command pip-audit; then
-        run_section "pip-audit" pip-audit
-    elif check_command pip; then
-        skip_section "pip-audit" "not installed (pip install pip-audit)"
+LOCK_DIRS=("${PROJECT_ROOT}" "${PROJECT_ROOT}/frontend")
+
+# A folder's name for a section label: "." for the root.
+label_of() {
+    if [ "$1" = "${PROJECT_ROOT}" ]; then echo "."; else echo "${1#"${PROJECT_ROOT}/"}"; fi
+}
+
+# ---- pip-audit (python) ----------------------------------------------------
+
+uv_locked=0
+for c in "${LOCK_DIRS[@]}"; do
+    [ -f "${c}/uv.lock" ] || continue
+    uv_locked=1
+    label="pip-audit ($(label_of "${c}"), uv)"
+    if check_command uv; then
+        run_section "${label}" bash -c 'cd "$1" && uv run --with pip-audit pip-audit' _ "${c}"
     else
-        skip_section "pip-audit" "neither pip nor pip-audit available"
+        skip_section "${label}" "uv not installed"
     fi
-else
-    skip_section "pip-audit" "python stack not detected (= no pyproject.toml at root)"
+done
+if [ "${uv_locked}" -eq 0 ]; then
+    if [ -f "pyproject.toml" ]; then
+        if check_command pip-audit; then
+            run_section "pip-audit" pip-audit
+        elif check_command pip; then
+            skip_section "pip-audit" "not installed (pip install pip-audit)"
+        else
+            skip_section "pip-audit" "neither pip nor pip-audit available"
+        fi
+    else
+        skip_section "pip-audit" "python stack not detected (= no uv.lock, no pyproject.toml at root)"
+    fi
 fi
 
-# ---- npm audit (node) --------------------------------------------------------
+# ---- pnpm / npm audit (node) -------------------------------------------------
 
-NODE_DIR=""
-for c in "${PROJECT_ROOT}" "${PROJECT_ROOT}/frontend"; do
-    if [ -f "${c}/package.json" ]; then NODE_DIR="${c}"; break; fi
-done
-if [ -n "${NODE_DIR}" ]; then
-    if check_command npm; then
-        run_section "npm audit (${NODE_DIR#${PROJECT_ROOT}/})" \
-            bash -c "cd '${NODE_DIR}' && npm audit --omit=dev"
+pnpm_locked=0
+for c in "${LOCK_DIRS[@]}"; do
+    [ -f "${c}/pnpm-lock.yaml" ] || continue
+    pnpm_locked=1
+    label="pnpm audit ($(label_of "${c}"))"
+    if check_command pnpm; then
+        run_section "${label}" bash -c 'cd "$1" && pnpm audit' _ "${c}"
     else
-        skip_section "npm audit" "npm not installed"
+        skip_section "${label}" "pnpm not installed"
     fi
-else
-    skip_section "npm audit" "node stack not detected (= no package.json at root)"
+done
+if [ "${pnpm_locked}" -eq 0 ]; then
+    NODE_DIR=""
+    for c in "${LOCK_DIRS[@]}"; do
+        if [ -f "${c}/package.json" ]; then NODE_DIR="${c}"; break; fi
+    done
+    if [ -n "${NODE_DIR}" ]; then
+        if check_command npm; then
+            run_section "npm audit ($(label_of "${NODE_DIR}"))" \
+                bash -c 'cd "$1" && npm audit --omit=dev' _ "${NODE_DIR}"
+        else
+            skip_section "npm audit" "npm not installed"
+        fi
+    else
+        skip_section "npm audit" "node stack not detected (= no package.json at root)"
+    fi
 fi
 
 

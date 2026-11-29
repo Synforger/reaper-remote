@@ -1,0 +1,6 @@
+# Template files this repository keeps as its own. The template sync leaves them alone and the drift check
+# does not look at them. One line each, with the reason:
+#
+#   !<path>  # <why this repository does not take the template's file>
+#
+# The paths the template ships are listed in .tooling/template/paths.base.txt.

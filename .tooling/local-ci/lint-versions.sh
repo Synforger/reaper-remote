@@ -3,7 +3,7 @@
 # personal-template / downstream toolchain drift detector
 # =============================================================================
 # Walks downstream config files that pin toolchain versions and fails if any
-# diverge from .tooling/versions.yaml.
+# diverge from .tooling/repo/versions.yaml.
 #
 # Targets (= add new ones when adopting a stack):
 #   - Python   pyproject.toml `requires-python`  vs python

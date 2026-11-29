@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 This file is **auto-generated** by `task gen-notices` (=
-`scripts/gen-third-party-notices.py`). Do not edit by hand;
+`.tooling/generate/gen_third_party_notices.py`). Do not edit by hand;
 re-run the generator and commit the diff.
 
 | lang | package | version | license | source |

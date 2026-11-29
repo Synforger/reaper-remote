@@ -2,7 +2,7 @@
 # =============================================================================
 # personal-template / preflight doctor
 # =============================================================================
-# Walks every entry in .tooling/versions.yaml, checks the binary in PATH,
+# Walks every entry in .tooling/repo/versions.yaml, checks the binary in PATH,
 # reports MISSING / TOO OLD / OK with install hints, and exits 0 if all
 # entries pass, 1 if any fail.
 #
@@ -33,6 +33,8 @@ install_hint() {
         python) echo "brew install python@3.12 | apt install python3" ;;
         node)   echo "brew install node | nvm install --lts" ;;
         jq)     echo "brew install jq | apt install jq" ;;
+        pnpm)   echo "brew install pnpm | npm install -g pnpm" ;;
+        uv)     echo "brew install uv | https://docs.astral.sh/uv/getting-started/installation/" ;;
         *)      echo "(no install hint for $1)" ;;
     esac
 }

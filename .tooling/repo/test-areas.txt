@@ -1,0 +1,11 @@
+# Where this repository's contract tables are, read by `task lint:test-contracts`. One area on each line:
+#
+#   <table> | <folder the table's paths are written from> | <globs of the test files, separated by spaces>
+#
+# The table and the globs are written from the repository's root; `**` matches any number of folders.
+# Example:
+#
+#   tests/contracts.txt | . | tests/**/test_*.py
+#
+# A row of a table is `<guarded thing> | <test file, or "- <why no test can try it>"> | <promise>`.
+# With no area declared, nothing is checked.
