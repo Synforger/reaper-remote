@@ -7,4 +7,5 @@
 .githooks/pre-commit.repo
 .tooling/repo/clean-paths.txt
 .tooling/repo/docs-check-roots.txt
+.tooling/repo/notice-notes.txt
 .tooling/repo/test-areas.txt

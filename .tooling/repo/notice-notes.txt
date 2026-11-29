@@ -1,0 +1,2 @@
+# Licenses the notices generator cannot list, added after a package's license: `<package> | <note>`.
+sounddevice | bundles PortAudio, MIT

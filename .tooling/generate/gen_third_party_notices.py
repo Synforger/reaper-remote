@@ -6,9 +6,16 @@ The lock files at the repository root and in `frontend/` choose the tool of each
 - `uv.lock`         pip-licenses inside uv's environment
 - `pnpm-lock.yaml`  `pnpm licenses list` (production dependencies)
 
-Without a lock, Python reads the active environment's installed packages (pip-licenses) and Node reads
-`license-checker-rseidelsohn` where a `package.json` is. A tool a lock names that is missing or fails stops
+Without a lock, Python reads the active environment's installed packages (pip-licenses) where one of those
+two folders declares Python dependencies (`pyproject.toml`, `requirements*.txt`, `setup.py` or `setup.cfg`),
+and Node reads `license-checker-rseidelsohn` where a `package.json` is. A language that nothing declares is
+not listed, and nothing is installed for it. A tool a lock names that is missing or fails stops
 the run, and nothing is written. Running it twice on an unchanged environment gives an identical file.
+
+A repository may add `.tooling/repo/notice-notes.txt` for what those tools cannot list, such as a C library
+bundled inside a wheel: one `<package> | <note>` per line (blank lines and lines starting with `#` are
+skipped). The note follows the package's license in parentheses. A package named there that is not a
+dependency is reported on stderr; a line of another shape stops the run, and nothing is written.
 """
 
 from __future__ import annotations
@@ -23,10 +30,17 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
 LOCK_FOLDERS = (REPO_ROOT, REPO_ROOT / "frontend")
+# Besides `uv.lock`: without one of these, the active environment holds no dependency of the repository.
+PYTHON_DECLARATIONS = ("pyproject.toml", "requirements*.txt", "setup.py", "setup.cfg")
+NOTES = REPO_ROOT / ".tooling" / "repo" / "notice-notes.txt"
 
 
 class CollectionError(Exception):
     """A tool that a lock file names could not list the dependencies."""
+
+
+class NotesError(Exception):
+    """A line of the repository's notes file cannot be used."""
 
 
 def have(name: str) -> bool:
@@ -50,6 +64,11 @@ def run(cmd: list[str], cwd: Path | None = None) -> str:
 def locked_folders(lock_name: str) -> list[Path]:
     """The folders that hold the lock file."""
     return [folder for folder in LOCK_FOLDERS if (folder / lock_name).is_file()]
+
+
+def declares_python() -> bool:
+    """Whether a file declares Python dependencies where lock files are looked for."""
+    return any(any(folder.glob(pattern)) for folder in LOCK_FOLDERS for pattern in PYTHON_DECLARATIONS)
 
 
 def run_locked(cmd: list[str], cwd: Path) -> str:
@@ -101,6 +120,8 @@ def python_deps() -> list[dict[str, str]]:
     if uv_folders:
         command = ["uv", "run", "--with", "pip-licenses", "pip-licenses", "--format", "json", "--with-urls"]
         return [row for folder in uv_folders for row in pip_licenses_rows(run_locked(command, folder))]
+    if not declares_python():
+        return []
     if not have("pip-licenses"):
         if have("pip"):
             print("info: installing pip-licenses into the active env", file=sys.stderr)
@@ -159,6 +180,33 @@ def node_deps() -> list[dict[str, str]]:
 
 
 
+def load_notes(path: Path) -> dict[str, str]:
+    """The note of each package in the notes file; none when there is no file."""
+    if not path.is_file():
+        return {}
+    notes: dict[str, str] = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        package, _, note = (part.strip() for part in line.partition("|"))
+        # A second `|` would add a column to the table; a second line would replace the first note unseen.
+        if not package or not note or "|" in note or package in notes:
+            where = f"{path.relative_to(REPO_ROOT)}:{number}"
+            raise NotesError(f"{where}: expected one `<package> | <note>` line per package, got: {line}")
+        notes[package] = note
+    return notes
+
+
+def with_notes(rows: list[dict[str, str]], notes: dict[str, str]) -> list[dict[str, str]]:
+    """The rows with each noted package's license followed by its note in parentheses."""
+    return [
+        {**row, "license": f"{row['license'] or 'UNKNOWN'} ({notes[row['package']]})"}
+        if row["package"] in notes
+        else row
+        for row in rows
+    ]
+
+
 def render(rows: Iterable[dict[str, str]]) -> str:
     rows = sorted(rows, key=lambda r: (r["lang"], r["package"].lower(), r["version"]))
     lines = [
@@ -186,19 +234,22 @@ def render(rows: Iterable[dict[str, str]]) -> str:
 def main() -> int:
     rows: list[dict[str, str]] = []
     try:
+        notes = load_notes(NOTES)
         rows.extend(python_deps())
         rows.extend(node_deps())
-    except (CollectionError, json.JSONDecodeError) as error:
+    except (CollectionError, NotesError, json.JSONDecodeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     if not rows:
         print(
-            "warning: no deps collected (= no Python / Node env detected).\n"
-            "Run after `task setup` so pip-licenses / npm see installed deps.",
+            f"warning: no deps collected, {OUTPUT.name} is left as it is (= no Python / Node dependency\n"
+            "declared or installed). Run after `task setup` so pip-licenses / npm see installed deps.",
             file=sys.stderr,
         )
         return 1
-    OUTPUT.write_text(render(rows), encoding="utf-8")
+    for package in sorted(notes.keys() - {row["package"] for row in rows}):
+        print(f"warning: {NOTES.relative_to(REPO_ROOT)} names {package}, which is not a dependency", file=sys.stderr)
+    OUTPUT.write_text(render(with_notes(rows, notes)), encoding="utf-8")
     print(f"wrote {OUTPUT.relative_to(REPO_ROOT)} ({len(rows)} entries)")
     return 0
 
