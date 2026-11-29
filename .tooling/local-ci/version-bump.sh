@@ -2,7 +2,7 @@
 # =============================================================================
 # personal-template / version bumper
 # =============================================================================
-# Bumps the project version recorded in `.tooling/bump-targets.yaml`, rewrites
+# Bumps the project version recorded in `.tooling/repo/bump-targets.yaml`, rewrites
 # every listed target file with the new version, and updates the truth in the
 # same file. Does NOT commit / tag / push — that's `release-cut.sh`.
 #
@@ -35,13 +35,12 @@ case "${LEVEL}" in
     *) log_fail "LEVEL must be one of: major|minor|patch (got '${LEVEL}')"; exit 2 ;;
 esac
 
-if [ ! -f ".tooling/bump-targets.yaml" ] && [ ! -f "_core/.tooling/bump-targets.yaml" ]; then
-    log_fail "bump-targets.yaml not found (looked in .tooling/ and _core/.tooling/)"
+TARGETS_FILE=".tooling/repo/bump-targets.yaml"
+[ -f "${TARGETS_FILE}" ] || TARGETS_FILE="_core/.tooling/repo/bump-targets.yaml"
+if [ ! -f "${TARGETS_FILE}" ]; then
+    log_fail "bump-targets.yaml not found (looked in .tooling/repo/ and _core/.tooling/repo/)"
     exit 2
 fi
-
-TARGETS_FILE=".tooling/bump-targets.yaml"
-[ -f "${TARGETS_FILE}" ] || TARGETS_FILE="_core/.tooling/bump-targets.yaml"
 
 # Python helper does parse + arithmetic + apply (keeping the bash side minimal).
 python3 - "${TARGETS_FILE}" "${LEVEL}" "${DRY_RUN}" <<'PYEOF'
@@ -49,17 +48,78 @@ import re
 import sys
 from pathlib import Path
 
-try:
-    import yaml
-except ModuleNotFoundError:
-    print("error: PyYAML not installed; run `pip install pyyaml` and retry", file=sys.stderr)
-    sys.exit(2)
+
+def _scalar(value):
+    """One value, with surrounding quotes or a trailing comment removed."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value.split(" #", 1)[0].rstrip()
+
+
+def read_targets(path):
+    """Read bump-targets.yaml without a YAML library.
+
+    The file is a fixed, small shape - current_version plus a list of files
+    with literal search/replace pairs - so it is read directly rather than
+    pulling in a dependency the rest of this tooling does not have. Anything
+    the reader does not recognise raises: dropping a target silently would
+    rewrite some files and leave others on the old version.
+    """
+    data = {"current_version": "", "targets": []}
+    entry = None
+    rep = None
+    in_targets = False
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        body = raw.strip()
+        if indent == 0:
+            if body.startswith("current_version:"):
+                data["current_version"] = _scalar(body.split(":", 1)[1])
+                in_targets = False
+            elif body.rstrip() == "targets:":
+                in_targets = True
+            else:
+                raise ValueError("unexpected top-level line: %r" % raw)
+            continue
+        if not in_targets:
+            raise ValueError("unexpected line outside targets: %r" % raw)
+        if body.startswith("- file:"):
+            entry = {"file": _scalar(body.split(":", 1)[1]), "replacements": []}
+            data["targets"].append(entry)
+            rep = None
+        elif body.rstrip() == "replacements:":
+            if entry is None:
+                raise ValueError("replacements before any file entry")
+        elif body.startswith("- search:"):
+            if entry is None:
+                raise ValueError("search before any file entry")
+            rep = {"search": _scalar(body.split(":", 1)[1])}
+            entry["replacements"].append(rep)
+        elif body.startswith("replace:"):
+            if rep is None:
+                raise ValueError("replace without a search")
+            rep["replace"] = _scalar(body.split(":", 1)[1])
+        else:
+            raise ValueError("unexpected line: %r" % raw)
+    for one in data["targets"]:
+        for pair in one["replacements"]:
+            if "replace" not in pair:
+                raise ValueError("%s: a search has no replace" % one["file"])
+    return data
+
 
 targets_path = Path(sys.argv[1])
 level = sys.argv[2]
 dry_run = sys.argv[3] in ("1", "true", "yes")
 
-data = yaml.safe_load(targets_path.read_text())
+try:
+    data = read_targets(targets_path)
+except (OSError, ValueError) as error:
+    print("error: cannot read %s: %s" % (targets_path.name, error), file=sys.stderr)
+    sys.exit(2)
 current = str(data.get("current_version") or "").strip()
 m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", current)
 if not m:
@@ -96,7 +156,7 @@ def expand(s: str) -> str:
 
 print(f"version-bump: {old_version} -> {new_version} (level={level}, dry_run={dry_run})")
 
-repo_root = targets_path.resolve().parent.parent.parent if "_core" in targets_path.parts else targets_path.resolve().parent.parent
+repo_root = Path.cwd()  # the bash side runs this from the repository's root
 total_edits = 0
 for entry in data.get("targets") or []:
     file_path = repo_root / entry["file"]

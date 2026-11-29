@@ -23,8 +23,16 @@ set -euo pipefail
 # What it cannot check: prose claims about behaviour. Those are covered by
 # the review pass before integration, not by this script.
 #
+# A reference is resolved from the repository root and from the file's own
+# folder. `.tooling/repo/docs-check-roots.txt` names folders of content the
+# repository ships (one per line, from the root): a reference is also resolved
+# from each of them, since the repository's own documents are written for the
+# layout that content unpacks to, and their documents are not scanned here (they
+# are checked where they unpack).
+#
 # False-positive escape hatch: add one substring or glob per line to
-# `docs-check-ignore.txt` (next to this script). Any flagged reference whose
+# `.tooling/repo/docs-check-ignore.txt`. The template's own exceptions are in
+# `docs-check-ignore.base.txt` next to this script. Any flagged reference whose
 # path matches an ignore line is suppressed. Comments (#) and blanks allowed.
 #
 # Called from:
@@ -60,8 +68,10 @@ if command -v task >/dev/null 2>&1; then
     TASK_NAMES="$(task --list-all --silent 2>/dev/null || true)"
     # Template state: collect names from staging Taskfiles as well, so docs
     # written against the post-init layout do not fire spurious "unknown
-    # task" hits when this script runs from the template root.
-    for tf in _core/Taskfile.yml Taskfile.local.yml; do
+    # task" hits when this script runs from the template root. A Taskfile
+    # under templates/ is handed to something this repo creates, and the docs
+    # beside it are written against that, not against this repo's own tasks.
+    for tf in _core/Taskfile.yml $(git ls-files -co --exclude-standard '*templates/*/Taskfile.yml' 2>/dev/null); do
         [ -f "$tf" ] || continue
         more_names="$(task --list-all --silent --taskfile "$tf" 2>/dev/null || true)"
         if [ -n "${more_names}" ]; then
@@ -72,6 +82,7 @@ else
     echo "warning: task binary not found; task-name check skipped" >&2
 fi
 export TASK_NAMES
+export DOCS_CHECK_BASE_IGNORE="${SCRIPT_DIR}/docs-check-ignore.base.txt"
 
 python3 - "$@" <<'PYEOF'
 import os, re, sys, fnmatch
@@ -82,30 +93,52 @@ EXCLUDE_DIRS = {".git", "node_modules", "dist", "build", ".venv", "venv",
                 # Template staging dirs: contents are scanned only after
                 # `task init` promotes them to the repo root.
                 "_core"}
-# Look for the ignore file in either the post-init layout (.tooling/local-ci/)
-# or the template-state layout (_core/.tooling/local-ci/).
-IGNORE_FILE = os.path.join(ROOT, ".tooling", "local-ci", "docs-check-ignore.txt")
-if not os.path.isfile(IGNORE_FILE):
-    IGNORE_FILE = os.path.join(ROOT, "_core", ".tooling", "local-ci",
-                               "docs-check-ignore.txt")
 
-ignores = []
-if os.path.isfile(IGNORE_FILE):
-    with open(IGNORE_FILE, encoding="utf-8") as f:
-        for line in f:
-            line = line.split("#", 1)[0].strip()
-            if line:
-                ignores.append(line)
+
+def declared_lines(path):
+    """The lines of a list file without their comments; none when there is no file."""
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [line for line in (raw.split("#", 1)[0].strip() for raw in f) if line]
+
+
+REPO_DECLARATIONS = os.path.join(ROOT, ".tooling", "repo")
+ignores = (declared_lines(os.environ["DOCS_CHECK_BASE_IGNORE"])
+           + declared_lines(os.path.join(REPO_DECLARATIONS, "docs-check-ignore.txt")))
+# Shipped content: a reference may also be written from these folders, and their documents are not scanned.
+extra_roots = [line.rstrip("/") for line in declared_lines(os.path.join(REPO_DECLARATIONS, "docs-check-roots.txt"))]
 
 def is_ignored(path):
     return any(fnmatch.fnmatch(path, pat) or pat in path for pat in ignores)
 
 def md_files():
+    # Inside a git checkout, read exactly the files git would carry (= tracked, plus
+    # new files that are not ignored). Build output, downloaded packages and other
+    # ignored folders hold third-party docs whose links point outside this repo.
+    import subprocess
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "*.md"],
+            cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    except (OSError, subprocess.CalledProcessError):
+        listed = None
+    if listed is not None:
+        for rel in listed.split("\0"):
+            parts = rel.split("/")
+            if rel and not any(p in EXCLUDE_DIRS for p in parts[:-1]) and not is_shipped(rel):
+                yield os.path.join(ROOT, rel)
+        return
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
         for fn in filenames:
-            if fn.endswith(".md"):
-                yield os.path.join(dirpath, fn)
+            path = os.path.join(dirpath, fn)
+            if fn.endswith(".md") and not is_shipped(os.path.relpath(path, ROOT)):
+                yield path
+
+
+def is_shipped(rel):
+    return any(rel.startswith(root + "/") for root in extra_roots)
 
 # A reference "looks like a repo path" when it has at least one slash and no
 # placeholder / URL / variable syntax. Absolute and home paths are external
@@ -118,8 +151,8 @@ BRANCH_PREFIX = re.compile(r"^(feature|fix|hotfix|release|chore|origin)/")
 
 def path_exists(cand, md_dir):
     cand = cand.rstrip("/")
-    return (os.path.exists(os.path.join(ROOT, cand))
-            or os.path.exists(os.path.join(md_dir, cand)))
+    bases = [ROOT, md_dir, *(os.path.join(ROOT, root) for root in extra_roots)]
+    return any(os.path.exists(os.path.join(base, cand)) for base in bases)
 
 TREE_CHARS = ("├", "└", "│")
 PLACEHOLDER = re.compile(r"[<>{}*$]|\.\.\.|…")
@@ -240,7 +273,7 @@ if findings:
     print("\n".join(findings))
     print(f"\ndocs-check: {len(findings)} stale reference(s)."
           " Fix the doc or add an exception to"
-          " .tooling/local-ci/docs-check-ignore.txt")
+          " .tooling/repo/docs-check-ignore.txt")
     sys.exit(1)
 print("docs-check: clean")
 PYEOF

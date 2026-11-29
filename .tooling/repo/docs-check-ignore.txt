@@ -1,0 +1,12 @@
+# This repository's docs-check exceptions: one substring or glob per line. A reference flagged by
+# docs-check.sh is suppressed when its path matches a line here or in the template's
+# .tooling/local-ci/docs-check-ignore.base.txt. Use for intentional references to paths that do not exist
+# in this repository (examples in prose, planned layouts whose root already exists). Keep this list short:
+# every entry is a hole in the net.
+
+./config.json         # the user's own config file; git-ignored, so it never exists in the repository
+text/plain            # MIME type in the HTTP API table, not a path
+SET/TRACK/1/VOL/0.5   # REAPER web interface command in the HTTP API table, not a path
+mediamtx/mediamtx.yml # the user's own mediamtx config; git-ignored, so it never exists in the repository
+application/sdp       # MIME type in the HTTP API table, not a path
+llhls/index.m3u8      # URL path served by the app (relayed from mediamtx), not a file

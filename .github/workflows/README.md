@@ -1,4 +1,6 @@
-# GitHub Actions policy for this template
+# GitHub Actions policy
+
+Distributed by the template: change it in the template repository.
 
 Two-tier policy, one implementation:
 
@@ -20,8 +22,11 @@ Two-tier policy, one implementation:
 
 ## What is enabled
 
-- `ci.yml` — `task ci` (lint + unit tests + docs:check + lint:versions)
-  on pull requests, public repos only.
+- `ci.yml` — on pull requests, public repos only: checkout, go-task (a
+  pinned release, verified by checksum), this repository's setup action
+  (`.github/actions/setup/action.yml`), the template drift check, then
+  `task ci`. Tools and dependencies a repository needs go into the setup
+  action, which is the repository's own file.
 
 Version bumps happen locally via `task version:bump`.
 

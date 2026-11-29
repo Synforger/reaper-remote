@@ -3,9 +3,12 @@
 # personal-template / per-layer clean driver
 # =============================================================================
 # Removes build artefacts / caches / dist outputs per language layer. Hard-coded
-# delete lists (= no globs that can escape repo root). Failures are loud; the
-# `set -euo pipefail` + `shopt -s nullglob` combo ensures missing dirs do not
-# accidentally pass empty paths to `rm -rf`.
+# delete lists (= no globs that can escape repo root), plus the repository's own
+# paths in .tooling/repo/clean-paths.txt (one path from the root per line,
+# literal, removed by `all`; a path that leaves the repository is refused and
+# nothing is removed). Failures are loud; the `set -euo pipefail` +
+# `shopt -s nullglob` combo ensures missing dirs do not accidentally pass empty
+# paths to `rm -rf`.
 #
 # Usage:
 #   task clean LAYER=python|node|docs|all
@@ -41,7 +44,7 @@ clean_path() {
     local p
     for p in "$@"; do
         if [ -e "${p}" ] || [ -L "${p}" ]; then
-            rm -rf "${p}"
+            rm -rf -- "${p}"
             log_ok "removed ${p}"
         fi
     done
@@ -73,14 +76,52 @@ clean_docs() {
     clean_path docs/build docs/source/_build site _site
 }
 
+# The repository's own paths, one per line; `#` starts a comment.
+EXTRA_LIST=".tooling/repo/clean-paths.txt"
+extra_paths=()
+
+# Read the list and refuse, before anything is removed, a path that is not plainly
+# inside the repository: absolute, with `..`, `.` or `.git` parts, or reached
+# through a link that leads outside.
+read_extra_paths() {
+    [ -f "${EXTRA_LIST}" ] || return 0
+    local line parent root
+    root="$(pwd -P)"
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%%#*}"
+        line="$(printf '%s' "${line}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        line="${line%/}"
+        [ -z "${line}" ] && continue
+        case "/${line}/" in
+            //*|*/./*|*/../*|*/.git/*)
+                log_fail "${EXTRA_LIST}: not a path inside the repository: ${line}"
+                return 1 ;;
+        esac
+        parent="$(dirname -- "${line}")"
+        if [ -d "${parent}" ]; then
+            case "$(cd -- "${parent}" && pwd -P)/" in
+                "${root}/"*) ;;
+                *)
+                    log_fail "${EXTRA_LIST}: leads outside the repository: ${line}"
+                    return 1 ;;
+            esac
+        fi
+        extra_paths+=("${line}")
+    done < "${EXTRA_LIST}"
+}
+
 case "${LAYER}" in
     python) clean_python ;;
     node)   clean_node ;;
     docs)   clean_docs ;;
     all)
+        read_extra_paths
         clean_python
         clean_node
         clean_docs
+        if [ "${#extra_paths[@]}" -gt 0 ]; then
+            clean_path "${extra_paths[@]}"
+        fi
         ;;
     *)
         log_fail "unknown layer: ${LAYER} (expected: python|node|docs|all)"
